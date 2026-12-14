@@ -462,6 +462,26 @@ def test_public_answer_door_returns_the_public_shape():
         _cleanup("h_plain")
 
 
+def test_public_answer_door_caps_body_after_checking_token():
+    import cased
+    from fastapi.testclient import TestClient
+    _cleanup("h_plain")
+    try:
+        store.insert_handoff("h_plain", "c_1", "approval", "Pay $500?", "iVBORw0KGgo=",
+                             "bank", continuation="submit_value")
+        client = TestClient(cased.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+        big = {"value": "x" * (cased.ANSWER_BODY_MAX + 1)}
+        assert client.post("/answer/h_plain/badtoken", json=big).status_code == 404
+        url = f"/answer/h_plain/{store.sign('answer:h_plain')}"
+        assert client.post(url, json=big).status_code == 413
+        assert store.get_handoff("h_plain")["status"] == "pending"
+        assert client.post(url, content=b"not json").status_code == 400
+        assert client.post(url, json=["approve"]).status_code == 400
+        assert client.post(url, json={"value": "approve"}).status_code == 200
+    finally:
+        _cleanup("h_plain")
+
+
 def test_wait_external_rejects_answer_handoff():
     _cleanup("h_otp")
     try:
