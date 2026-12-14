@@ -482,6 +482,32 @@ def test_public_answer_door_caps_body_after_checking_token():
         _cleanup("h_plain")
 
 
+def test_public_answer_door_streamed_body_without_content_length():
+    import cased
+    from fastapi.testclient import TestClient
+    _cleanup("h_plain")
+    try:
+        store.insert_handoff("h_plain", "c_1", "approval", "Pay $500?", "iVBORw0KGgo=",
+                             "bank", continuation="submit_value")
+        client = TestClient(cased.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+
+        def chunks():
+            for _ in range(8):
+                yield b"x" * 2048
+
+        url = f"/answer/h_plain/{store.sign('answer:h_plain')}"
+        assert client.post(url, content=chunks()).status_code == 413
+        async def forbidden_stream(self):
+            raise AssertionError("body read")
+            yield
+
+        with mock.patch("starlette.requests.Request.stream", forbidden_stream):
+            assert client.post("/answer/h_plain/badtoken", content=chunks()).status_code == 404
+        assert store.get_handoff("h_plain")["status"] == "pending"
+    finally:
+        _cleanup("h_plain")
+
+
 def test_wait_external_rejects_answer_handoff():
     _cleanup("h_otp")
     try:
