@@ -1080,12 +1080,30 @@ def answer_handoff_ep(hid: str, body: dict = Body(...)):
     return handoffs.handoff_json(handoffs.answer_handoff(hid, str(body["value"])))
 
 
+ANSWER_BODY_MAX = 8 * 1024
+
+
 @app.post("/answer/{hid}/{token}")
-def answer_public(hid: str, token: str, body: dict = Body(...)):
+async def answer_public(hid: str, token: str, request: Request):
     """ntfy's Approve/Deny buttons. The signed token in the URL is the whole auth —
     a phone has no bearer, and the notification is the only place it leaks to."""
-    return handoffs.handoff_json(handoffs.answer_by_token(hid, token, body.get("value")),
-                                 with_screenshot=False)
+    if not handoffs.answer_token_ok(hid, token):
+        raise ApiError(404, "not_found", "no such handoff")
+    if int(request.headers.get("content-length") or 0) > ANSWER_BODY_MAX:
+        raise ApiError(413, "too_large", "body over 8KB")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > ANSWER_BODY_MAX:
+            raise ApiError(413, "too_large", "body over 8KB")
+        raw.extend(chunk)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise ApiError(400, "bad_request", "body must be JSON")
+    if not isinstance(body, dict):
+        raise ApiError(400, "bad_request", "body must be a JSON object")
+    row = await asyncio.to_thread(handoffs.answer_by_token, hid, token, body.get("value"))
+    return handoffs.handoff_json(row, with_screenshot=False)
 
 
 # ---------- schedules ----------
